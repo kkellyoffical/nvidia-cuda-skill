@@ -59,18 +59,21 @@ def main() -> int:
     parser.add_argument("--layers", type=int, default=4)
     parser.add_argument("--vocab", type=int, default=32000)
     parser.add_argument("--dtype", choices=sorted(DTYPES), default="bf16")
+    parser.add_argument("--fp32-matmul-precision", choices=("highest", "high", "medium"), default="high")
     parser.add_argument("--compile", dest="use_compile", action="store_true")
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--iters", type=int, default=10)
     parser.add_argument("--log-every", type=int, default=0, help="If > 0, force loss.item() every N steps.")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.iters <= 0 or args.warmup < 0:
+        parser.error("--iters must be positive and --warmup nonnegative")
 
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is unavailable.")
 
     dtype = DTYPES[args.dtype]
-    torch.set_float32_matmul_precision("high")
+    torch.set_float32_matmul_precision(args.fp32_matmul_precision)
     device = "cuda"
 
     model = TinyTransformerLM(args.vocab, args.hidden, args.heads, args.layers).to(device)
@@ -119,6 +122,9 @@ def main() -> int:
     tokens_per_s = (args.batch * args.seq) / (wall_elapsed / args.iters)
     result: dict[str, Any] = {
         "dtype": args.dtype,
+        "fp32_matmul_precision": torch.get_float32_matmul_precision(),
+        "warmup": args.warmup,
+        "iters": args.iters,
         "compile": args.use_compile,
         "batch": args.batch,
         "seq": args.seq,

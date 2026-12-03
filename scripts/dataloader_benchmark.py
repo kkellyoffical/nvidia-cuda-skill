@@ -45,8 +45,12 @@ def main() -> int:
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
 
-    device = args.device
-    if device == "cuda" and not torch.cuda.is_available():
+    device = torch.device(args.device)
+    if device.type not in ("cpu", "cuda"):
+        parser.error("--device must be cpu, cuda, or cuda:N")
+    if args.iters <= 0 or args.warmup < 0:
+        parser.error("--iters must be positive and --warmup nonnegative")
+    if device.type == "cuda" and not torch.cuda.is_available():
         raise SystemExit("CUDA is unavailable.")
 
     dataset = SyntheticDataset(
@@ -66,26 +70,24 @@ def main() -> int:
     loader = DataLoader(dataset, **loader_kwargs)
     iterator = iter(loader)
 
-    for _ in range(args.warmup):
+    def fetch() -> int:
         batch, target = next(iterator)
-        if device == "cuda":
+        if device.type == "cuda":
             batch = batch.to(device, non_blocking=args.pin_memory)
             target = target.to(device, non_blocking=args.pin_memory)
-            _ = (batch.mean() + target.float().mean()).item()
-    if device == "cuda":
-        torch.cuda.synchronize()
+        return batch.size(0)
+
+    for _ in range(args.warmup):
+        fetch()
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
 
     start = time.perf_counter()
     processed = 0
     for _ in range(args.iters):
-        batch, target = next(iterator)
-        if device == "cuda":
-            batch = batch.to(device, non_blocking=args.pin_memory)
-            target = target.to(device, non_blocking=args.pin_memory)
-            _ = (batch.mean() + target.float().mean()).item()
-        processed += batch.size(0)
-    if device == "cuda":
-        torch.cuda.synchronize()
+        processed += fetch()
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
     elapsed = time.perf_counter() - start
 
     result = {
@@ -96,6 +98,10 @@ def main() -> int:
         "prefetch_factor": args.prefetch_factor if args.num_workers > 0 else None,
         "cpu_work_ms": args.cpu_work_ms,
         "device": args.device,
+        "scope": "fetch+h2d" if device.type == "cuda" else "fetch",
+        "sample_shape": [args.channels, args.height, args.width],
+        "warmup": args.warmup,
+        "iters": args.iters,
         "batches_per_s": round(args.iters / elapsed, 2),
         "samples_per_s": round(processed / elapsed, 2),
         "avg_batch_ms": round((elapsed / args.iters) * 1000.0, 4),

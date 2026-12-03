@@ -1,7 +1,7 @@
 interface:
   display_name: "NVIDIA CUDA"
-  short_description: "NVIDIA GPU deep learning optimization policy"
-  default_prompt: "Use $nvidia-cuda to optimize or review NVIDIA GPU deep learning code on CUDA."
+  short_description: "CUDA C++ and Python operators on NVIDIA GPUs"
+  default_prompt: "Use $nvidia-cuda to implement or review a CUDA tensor operator and verify it on the target GPU."
 
 policy:
   allow_implicit_invocation: true

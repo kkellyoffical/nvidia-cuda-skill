@@ -124,11 +124,6 @@ class PythonScanner(ast.NodeVisitor):
         self.path = path
         self.findings: list[Finding] = []
         self.loop_depth = 0
-        self.seen_compile = False
-        self.seen_autocast = False
-        self.seen_sdpa = False
-        self.seen_fsdp = False
-        self.seen_ddp = False
 
     def add(self, node: ast.AST, severity: str, code: str, message: str) -> None:
         self.findings.append(
@@ -140,24 +135,12 @@ class PythonScanner(ast.NodeVisitor):
             name = alias.name
             if name == "torch.cuda.amp" or name.startswith("torch.cuda.amp."):
                 self.add(node, "warning", "deprecated-amp", "Use torch.amp APIs instead of torch.cuda.amp.")
-            lowered = name.lower()
-            if "fsdp" in lowered:
-                self.seen_fsdp = True
-            if "distributeddataparallel" in lowered:
-                self.seen_ddp = True
         self.generic_visit(node)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         module = node.module or ""
         if module == "torch.cuda.amp" or module.startswith("torch.cuda.amp."):
             self.add(node, "warning", "deprecated-amp", "Use torch.amp APIs instead of torch.cuda.amp.")
-        lowered = module.lower()
-        if "fsdp" in lowered:
-            self.seen_fsdp = True
-        if "distributeddataparallel" in lowered or module == "torch.nn.parallel":
-            for alias in node.names:
-                if alias.name == "DistributedDataParallel":
-                    self.seen_ddp = True
         self.generic_visit(node)
 
     def visit_For(self, node: ast.For) -> None:
@@ -175,22 +158,12 @@ class PythonScanner(ast.NodeVisitor):
 
         if name.endswith("DataLoader"):
             self.scan_dataloader(node)
-        if name == "torch.compile" or name.endswith(".compile"):
-            self.seen_compile = True
-        if name.endswith("autocast"):
-            self.seen_autocast = True
-        if name.endswith("scaled_dot_product_attention"):
-            self.seen_sdpa = True
-        if "FullyShardedDataParallel" in name or name.endswith(".FSDP"):
-            self.seen_fsdp = True
-        if "DistributedDataParallel" in name or name.endswith(".DDP"):
-            self.seen_ddp = True
-        if "checkpoint" in name:
+        if name in ("torch.utils.checkpoint.checkpoint", "checkpoint", "checkpoint_sequential"):
             self.add(
                 node,
                 "info",
                 "checkpoint-detected",
-                "Checkpointing detected. Verify FSDP/ZeRO-style sharding was evaluated first.",
+                "Check whether activation memory savings justify recomputation in this workload.",
             )
         if self.loop_depth > 0 and isinstance(node.func, ast.Attribute):
             attr = node.func.attr
@@ -208,12 +181,16 @@ class PythonScanner(ast.NodeVisitor):
         keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
 
         if "pin_memory" not in keywords:
-            self.add(node, "warning", "dataloader-pin-memory", "DataLoader is missing pin_memory=... for CUDA feeding.")
+            self.add(node, "info", "dataloader-pin-memory", "For a CUDA input pipeline, measure pinned copies if H2D is on the critical path.")
         elif isinstance(keywords["pin_memory"], ast.Constant) and keywords["pin_memory"].value is False:
-            self.add(node, "warning", "dataloader-pin-memory", "DataLoader explicitly disables pin_memory.")
+            self.add(node, "info", "dataloader-pin-memory", "Pinning is disabled. Compare H2D timings if transfers limit throughput.")
 
         if "num_workers" not in keywords:
-            self.add(node, "info", "dataloader-workers", "DataLoader does not set num_workers explicitly.")
+            self.add(node, "info", "dataloader-workers", "DataLoader uses its default worker count. Check CPU preprocessing time.")
+            return
+        workers = keywords["num_workers"]
+        if isinstance(workers, ast.Constant) and workers.value == 0:
+            return
 
         if "persistent_workers" not in keywords:
             self.add(node, "info", "dataloader-persistent-workers", "DataLoader does not set persistent_workers explicitly.")
@@ -232,38 +209,6 @@ def scan_python_file(path: Path) -> list[Finding]:
 
     scanner = PythonScanner(path)
     scanner.visit(tree)
-    if not scanner.seen_compile:
-        scanner.findings.append(
-            Finding(str(path), 1, "info", "compile-not-seen", "No torch.compile usage found in this file.")
-        )
-    if not scanner.seen_autocast:
-        scanner.findings.append(
-            Finding(str(path), 1, "info", "autocast-not-seen", "No autocast usage found in this file.")
-        )
-    if not scanner.seen_sdpa:
-        scanner.findings.append(
-            Finding(str(path), 1, "info", "sdpa-not-seen", "No scaled_dot_product_attention usage found in this file.")
-        )
-    if any(f.code == "checkpoint-detected" for f in scanner.findings) and not scanner.seen_fsdp:
-        scanner.findings.append(
-            Finding(
-                str(path),
-                1,
-                "info",
-                "fsdp-not-seen",
-                "Checkpointing appears in this file, but no FSDP marker was found nearby.",
-            )
-        )
-    if scanner.seen_ddp and not scanner.seen_fsdp:
-        scanner.findings.append(
-            Finding(
-                str(path),
-                1,
-                "info",
-                "ddp-detected",
-                "DDP detected. Confirm the model actually fits per rank and does not want FSDP instead.",
-            )
-        )
     return scanner.findings
 
 
