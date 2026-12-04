@@ -36,7 +36,7 @@ def env_int(name: str, default: int) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["ddp", "fsdp"], default="ddp")
+    parser.add_argument("--mode", choices=["ddp", "fsdp", "fsdp2"], default="ddp")
     parser.add_argument("--dim", type=int, default=256)
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--dtype", choices=["fp32", "bf16"], default="bf16")
@@ -53,18 +53,21 @@ def main() -> int:
     torch.cuda.set_device(device)
     dist.init_process_group(backend="nccl", device_id=device)
 
+    torch.manual_seed(123)
     model = TinyMLP(args.dim).to(device)
     if args.mode == "ddp":
         wrapped = DDP(model, device_ids=[local_rank], output_device=local_rank)
-    else:
+    elif args.mode == "fsdp":
         wrapped = FSDP(model, device_id=device)
+    else:
+        from torch.distributed.fsdp import fully_shard
+
+        fully_shard(model)
+        wrapped = model
 
     optimizer = torch.optim.AdamW(wrapped.parameters(), lr=1e-3)
     dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float32
-    scaler = None
-    if dtype == torch.float16:
-        scaler = torch.amp.GradScaler("cuda")
-
+    torch.manual_seed(124 + rank)
     inputs = torch.randn(args.batch, args.dim, device=device)
     targets = torch.randn(args.batch, args.dim, device=device)
 
@@ -75,7 +78,7 @@ def main() -> int:
     loss.backward()
     optimizer.step()
 
-    checksum = torch.tensor([float(loss.detach().float().item())], device=device)
+    checksum = loss.detach().float().clone()
     dist.all_reduce(checksum, op=dist.ReduceOp.SUM)
     checksum_value = float(checksum.item())
 

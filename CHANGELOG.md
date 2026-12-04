@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and the project follows Semantic Versioning.
 
+## Unreleased
+
+- Add paired CUDA Tile C++ and cuTile Python tensor operators, a standalone C++ check, FP64 parity tests and a library baseline.
+- Document CUDA 13.5 compatibility, Tensor Core and tensor layout requirements, current operator research, and PyTorch/TensorRT integration.
+- Expose driver, compiler and wheel facts independently, including environments without torch.
+- Fix named flash-backend benchmarking and indexed-device input-pipeline timing, label FP32 matmul policy, and add a composable FSDP2 smoke mode.
+- Focus static review on observed call sites. Keep the April hardware examples as a dated reference.
+
 ## [0.4.0] - 2026-04-19
 
 ### Added

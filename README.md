@@ -2,38 +2,16 @@
 
 `nvidia-cuda` is an open-source skill package for Codex, OpenClaw, and similar agent systems that need to write or review deep learning code for NVIDIA GPUs.
 
-It is opinionated on purpose. The package encodes modern AI infra practice for H100, H200, and B200-class systems:
-
-- BF16 and FP8-aware precision policy
-- `torch.compile` as a benchmarked option, not a taboo
-- attention backend selection that does not stop at default SDPA
-- FSDP and ZeRO before using gradient checkpointing as a crutch
-- `.item()` and host sync anti-pattern detection
-- dataloader, pinning, prefetch, and persistent worker checks
-- NCCL, TP/SP/CP/EP, TensorRT-LLM, speculative decoding, and TE guidance
-
-## Why this exists
-
-A lot of GPU training code still leaves major performance on the floor because it inherits conservative defaults:
-
-- full FP32 everywhere
-- no compile pass
-- no attention backend evaluation on newer hardware
-- per-step host synchronization for metrics
-- checkpointing used before state sharding
-- dataloaders that starve the GPU
-
-Those mistakes compound. This skill gives an agent a clear optimization order and a concrete review checklist.
+The skill covers native CUDA C++, Python kernels, tensor layouts, PyTorch training and inference, and distributed execution. It starts with the operator contract and a library baseline, then measures candidates on the target GPU.
 
 ## What is inside
 
-- [SKILL.md](SKILL.md): the main operational policy
-- [references/official-notes.md](references/official-notes.md): official PyTorch and NVIDIA references
-- [references/latest-gpu-recommendations-2026-04.md](references/latest-gpu-recommendations-2026-04.md): latest GPU shortlist as of 2026-04-19
-- [references/runtime-support.md](references/runtime-support.md): tested and expected runtime surface
-- [agents/openai.yaml](agents/openai.yaml): optional UI metadata for skill-aware clients
-- [scripts/](scripts/): reusable probes, scanners, and benchmarks
-- [examples/](examples/): sample environment and planning configs
+- [SKILL.md](SKILL.md) is the agent entry point.
+- [Runtime and compatibility](references/runtime-support.md) explains driver, toolkit, wheel and compute capability checks.
+- [C++ and Python operators](references/operators.md) covers library choice, custom kernels, framework registration and TensorRT deployment.
+- [Operator selection and research](references/operator-research.md) connects recent releases and primary studies to experiments on a target workload.
+- [Paired Gram matrix example](examples/tensor_gram/README.md) includes native C++, cuTile Python and a shared numerical check.
+- [Workload and measurement notes](references/official-notes.md) cover training, serving, profiling and multi-GPU runs.
 
 ## Bundled tooling
 
@@ -58,7 +36,7 @@ python scripts/training_step_benchmark.py --dtype bf16 --compile --iters 10
 python scripts/dataloader_benchmark.py --pin-memory --num-workers 8 --persistent-workers --prefetch-factor 4
 torchrun --standalone --nproc_per_node=2 scripts/nccl_smoke.py --json
 torchrun --standalone --nproc_per_node=2 scripts/ddp_fsdp_smoke.py --mode ddp --json
-torchrun --standalone --nproc_per_node=2 scripts/ddp_fsdp_smoke.py --mode fsdp --json
+torchrun --standalone --nproc_per_node=2 scripts/ddp_fsdp_smoke.py --mode fsdp2 --json
 ```
 
 ## Install locally
@@ -90,40 +68,9 @@ Example prompts:
 - `$nvidia-cuda optimize this transformer inference path on B200`
 - `$nvidia-cuda audit this dataloader, precision policy, and logging loop`
 
-## Hardware and framework stance
+## Hardware coverage
 
-The skill is most opinionated for:
-
-- H100 / Hopper
-- H200
-- B200 / Blackwell-class GPUs
-
-The primary software target is PyTorch on CUDA, with side coverage for:
-
-- NCCL
-- Triton
-- Transformer Engine
-- TensorRT-LLM
-- Megatron Core style large-model sharding
-
-## Latest GPU recommendations
-
-As of **2026-04-19**, the practical shortlist in this repository is:
-
-- **RTX 5090** for cost-sensitive local prototyping
-- **RTX PRO 6000 Blackwell Workstation Edition** for serious single-workstation AI development
-- **DGX Station** if you want a full deskside AI system rather than a loose card
-- **RTX PRO 6000 Blackwell Server Edition** for universal enterprise server deployment
-- **H200** for memory-first Hopper deployments
-- **DGX B300** for the newest top-end single-node training system
-- **DGX B200** as the current Blackwell step-down single-node training system
-- **GB200 NVL72** for rack-scale frontier training and trillion-parameter inference
-- **GB300 NVL72** as the newest rack-scale recommendation for AI reasoning and test-time scaling
-- **L4** for efficient low-power inference
-
-Detailed rationale and official links:
-
-- [latest-gpu-recommendations-2026-04.md](references/latest-gpu-recommendations-2026-04.md)
+Probe the target SM, software versions and criteria for the selected kernel. Hopper, Blackwell data-center, Blackwell workstation and Rubin have different supported operations and memory paths. The [April 2026 hardware guide](references/latest-gpu-recommendations-2026-04.md) and its planning configurations are dated snapshots.
 
 ## Sample configs
 
@@ -139,19 +86,7 @@ This repository now includes planning and environment examples:
 
 ## Release policy
 
-This repository uses semver. The current target release is `0.4.0`.
-
-Version `0.4.0` establishes:
-
-- the initial optimization doctrine
-- the anti-pattern blocklist
-- H100/H200/B200 attention and precision guidance
-- training and inference optimization ladders
-- ClawHub-ready repository packaging
-- reusable probes and benchmark scripts for environment, attention, training-step, and dataloader analysis
-- current NVIDIA GPU purchase guidance with official references and sample planning configs
-- a basic CI smoke workflow and NCCL smoke-test helper
-- explicit DDP/FSDP smoke coverage and broader scanner coverage for Triton, CUDA, and C++ review surfaces
+Tagged releases use semantic versioning. See [CHANGELOG.md](CHANGELOG.md) for released versions and changes in development.
 
 ## ClawHub publication note
 
@@ -162,7 +97,7 @@ At the time this repository was prepared:
 - the upstream ClawHub project documents `clawhub skill publish <path>`
 - the ClawHub web UI also supports signed-in publication
 
-CLI example:
+Historical CLI example for the 0.4.0 release:
 
 ```bash
 npx clawhub@latest publish . \
